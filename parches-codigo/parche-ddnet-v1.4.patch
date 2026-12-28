@@ -1,0 +1,413 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index c2e092c..cbd3ea2 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -132,6 +132,7 @@ option(DISCORD_DYNAMIC "Enable discovering Discord rich presence libraries at ru
+ option(PREFER_BUNDLED_LIBS "Prefer bundled libraries over system libraries" ${AUTO_DEPENDENCIES_DEFAULT})
+ option(DEV "Don't generate stuff necessary for packaging, don't strip absolute paths from debug info, enable additional assertions" OFF)
+ option(VULKAN "Enable the vulkan backend" ${AUTO_VULKAN_BACKEND})
++option(H700_GLES "H700 handheld: GLES only, no GLEW/desktop OpenGL/Notify" OFF)
+ 
+ option(EXCEPTION_HANDLING "Enable crashdumps (only works with Windows)" OFF)
+ option(IPO "Enable interprocedural optimizations" OFF)
+@@ -600,9 +601,14 @@ find_package(Freetype)
+ if(DOWNLOAD_GTEST)
+   find_package(Git)
+ endif()
+-if(NOT(TARGET_OS STREQUAL "android" OR TARGET_OS STREQUAL "ios"))
++if(NOT(TARGET_OS STREQUAL "android" OR TARGET_OS STREQUAL "ios" OR H700_GLES))
+   find_package(GLEW)
+ endif()
++if(H700_GLES)
++  set(GLEW_LIBRARIES "")
++  set(GLEW_INCLUDE_DIRS "")
++  set(GLEW_DEP "")
++endif()
+ find_package(EGL QUIET)
+ find_package(GTest)
+ if(UPNP)
+@@ -896,6 +902,13 @@ elseif(TARGET_OS STREQUAL "emscripten")
+   set(PLATFORM_LIBS)
+   list(APPEND PLATFORM_LIBS rt) # clock_gettime for glibc < 2.17
+   list(APPEND PLATFORM_LIBS dl) # for Rust
++elseif(H700_GLES)
++  set(PLATFORM_CLIENT_LIBS EGL GLESv2)
++  set(PLATFORM_CLIENT_INCLUDE_DIRS "")
++  set(PLATFORM_CLIENT)
++  set(PLATFORM_LIBS)
++  list(APPEND PLATFORM_LIBS rt)
++  list(APPEND PLATFORM_LIBS dl)
+ else()
+   find_package(Notify)
+   find_package(OpenGL)
+@@ -2950,6 +2963,8 @@ if(CLIENT)
+ 
+     ${PLATFORM_CLIENT_LIBS}
+     ${LIBS}
++    # H700: static curl/freetype deps must come after their users
++    ssl crypto bz2 brotlidec brotlicommon z m dl pthread
+   )
+ 
+   if(DISCORD)
+@@ -3231,6 +3246,7 @@ if(SERVER)
+     ${TARGET_ANTIBOT}
+ 
+     ${LIBS}
++    ssl crypto bz2 brotlidec brotlicommon z m dl pthread
+   )
+ 
+   add_library(game-server-without-main OBJECT
+diff --git a/src/base/detect.h b/src/base/detect.h
+index ae35aac..6c3083d 100644
+--- a/src/base/detect.h
++++ b/src/base/detect.h
+@@ -66,6 +66,7 @@
+ #define CONF_PLATFORM_LINUX 1
+ #define PLATFORM_STRING "linux"
+ #define CONF_BACKEND_OPENGL_ES3 1
++#define CONF_BACKEND_OPENGL_ES 1 /* H700: Mali GLES, no desktop GL */
+ #endif
+ 
+ #if defined(__GNU__) || defined(__gnu__)
+diff --git a/src/engine/client/graphics_threaded.cpp b/src/engine/client/graphics_threaded.cpp
+index 1c016ba..008dc41 100644
+--- a/src/engine/client/graphics_threaded.cpp
++++ b/src/engine/client/graphics_threaded.cpp
+@@ -408,13 +408,44 @@ static CCommandBuffer::SCommand_Texture_Create LoadTextureCreateCommand(int Text
+ 	return Cmd;
+ }
+ 
+-IGraphics::CTextureHandle CGraphics_Threaded::LoadTextureRaw(const CImageInfo &Image, int Flags, const char *pTexName)
++
++// H700 (1 GB, pantalla 640x480): las texturas de más de 512 px se
++// reducen a la mitad (repetido si hace falta) antes de subirlas a la
++// Mali, que comparte RAM con la CPU. Un tileset 1024x1024 pasa de
++// 4 MB (+mipmaps) a 1 MB; a 640x480 no se nota y es la dieta que
++// faltaba para que cliente+servidor local convivan sin OOM (137).
++static void DownscaleTextureForH700(CImageInfo &Image, const char *pTexName)
+ {
+-	LoadTextureAddWarning(Image.m_Width, Image.m_Height, Flags, pTexName);
++	while((Image.m_Width > 512 || Image.m_Height > 512) &&
++		Image.m_Width >= 2 && Image.m_Height >= 2 &&
++		(Image.m_Width % 2) == 0 && (Image.m_Height % 2) == 0)
++	{
++		const size_t OldWidth = Image.m_Width;
++		const size_t OldHeight = Image.m_Height;
++		ResizeImage(Image, (int)(Image.m_Width / 2), (int)(Image.m_Height / 2));
++		log_info("graphics", "H700: textura '%s' reducida %zux%zu -> %zux%zu",
++			pTexName ? pTexName : "(sin nombre)", OldWidth, OldHeight, Image.m_Width, Image.m_Height);
++	}
++}
+ 
++IGraphics::CTextureHandle CGraphics_Threaded::LoadTextureRaw(const CImageInfo &Image, int Flags, const char *pTexName)
++{
+ 	if(Image.m_Width == 0 || Image.m_Height == 0)
+ 		return IGraphics::CTextureHandle();
+ 
++	if(Image.m_Width > 512 || Image.m_Height > 512)
++	{
++		CImageInfo Copy;
++		Copy.m_Width = Image.m_Width;
++		Copy.m_Height = Image.m_Height;
++		Copy.m_Format = Image.m_Format;
++		Copy.Allocate();
++		mem_copy(Copy.m_pData, Image.m_pData, Image.DataSize());
++		return LoadTextureRawMove(Copy, Flags, pTexName);
++	}
++
++	LoadTextureAddWarning(Image.m_Width, Image.m_Height, Flags, pTexName);
++
+ 	IGraphics::CTextureHandle TextureHandle = FindFreeTextureIndex();
+ 	CCommandBuffer::SCommand_Texture_Create Cmd = LoadTextureCreateCommand(TextureHandle.Id(), Image.m_Width, Image.m_Height, Flags);
+ 
+@@ -441,11 +472,12 @@ IGraphics::CTextureHandle CGraphics_Threaded::LoadTextureRawMove(CImageInfo &Ima
+ 		return TextureHandle;
+ 	}
+ 
+-	LoadTextureAddWarning(Image.m_Width, Image.m_Height, Flags, pTexName);
+-
+ 	if(Image.m_Width == 0 || Image.m_Height == 0)
+ 		return IGraphics::CTextureHandle();
+ 
++	DownscaleTextureForH700(Image, pTexName);
++	LoadTextureAddWarning(Image.m_Width, Image.m_Height, Flags, pTexName);
++
+ 	IGraphics::CTextureHandle TextureHandle = FindFreeTextureIndex();
+ 	CCommandBuffer::SCommand_Texture_Create Cmd = LoadTextureCreateCommand(TextureHandle.Id(), Image.m_Width, Image.m_Height, Flags);
+ 	Cmd.m_pData = Image.m_pData;
+diff --git a/src/engine/client/input.cpp b/src/engine/client/input.cpp
+index 1c5fdf4..04269da 100644
+--- a/src/engine/client/input.cpp
++++ b/src/engine/client/input.cpp
+@@ -18,6 +18,7 @@
+ #include <SDL.h>
+ 
+ #include <algorithm>
++#include <cstdlib>
+ 
+ // support older SDL version (pre 2.0.6)
+ #ifndef SDL_JOYSTICK_AXIS_MIN
+@@ -471,13 +472,36 @@ void CInput::HandleJoystickButtonEvent(const SDL_JoyButtonEvent &Event)
+ 
+ 	const int Key = Event.button + KEY_JOYSTICK_BUTTON_0;
+ 
++	// H700: menu navigation without mouse. The launcher resolves the
++	// raw joystick indices from PortMaster's SDL_GAMECONTROLLERCONFIG
++	// (SDL positional names: b=east/physical A, a=south/physical B),
++	// because RG pads do not use raw buttons 0/1 for the face buttons:
++	// RG40XX H log showed A=3, B=4, Y=5, X=6, Start=10.
++	// Physical B also clicks (confirm, under the thumb) and physical
++	// A and Start also go back/open the menu; jump is on B too so
++	// menus and game agree and A/Escape never fires while jumping. +fire is bound to joystick buttons/triggers, not
++	// mouse1, so the synthetic click does not fire ingame.
++	static const auto ButtonFromEnv = [](const char *pName, int Fallback) {
++		const char *pValue = std::getenv(pName);
++		return pValue && *pValue ? std::atoi(pValue) : Fallback;
++	};
++	static const int ConfirmButton = ButtonFromEnv("DDNET_BTN_CONFIRM", 4);
++	static const int BackButton = ButtonFromEnv("DDNET_BTN_BACK", 3);
++	static const int StartButton = ButtonFromEnv("DDNET_BTN_START", 10);
++	const int ExtraKey = Event.button == ConfirmButton ? KEY_MOUSE_1 : ((Event.button == BackButton || Event.button == StartButton) ? KEY_ESCAPE : KEY_UNKNOWN);
++
+ 	if(Event.type == SDL_JOYBUTTONDOWN)
+ 	{
++		log_info("joystick", "button %d pressed", Event.button);
+ 		AddKeyEvent(Key, IInput::FLAG_PRESS);
++		if(ExtraKey != KEY_UNKNOWN)
++			AddKeyEvent(ExtraKey, IInput::FLAG_PRESS);
+ 	}
+ 	else if(Event.type == SDL_JOYBUTTONUP)
+ 	{
+ 		AddKeyEvent(Key, IInput::FLAG_RELEASE);
++		if(ExtraKey != KEY_UNKNOWN)
++			AddKeyEvent(ExtraKey, IInput::FLAG_RELEASE);
+ 	}
+ }
+ 
+diff --git a/src/engine/client/notifications.cpp b/src/engine/client/notifications.cpp
+index d5127e9..8609499 100644
+--- a/src/engine/client/notifications.cpp
++++ b/src/engine/client/notifications.cpp
+@@ -5,7 +5,7 @@
+ #if defined(CONF_PLATFORM_MACOS)
+ // Code is in src/macos/notification.mm.
+ void NotificationsNotifyMacOsInternal(const char *pTitle, const char *pMessage);
+-#elif defined(CONF_FAMILY_UNIX) && !defined(CONF_PLATFORM_ANDROID) && !defined(CONF_PLATFORM_HAIKU) && !defined(CONF_PLATFORM_EMSCRIPTEN) && !defined(CONF_PLATFORM_IOS)
++#elif defined(CONF_FAMILY_UNIX) && !defined(CONF_H700_NO_NOTIFY) && !defined(CONF_PLATFORM_ANDROID) && !defined(CONF_PLATFORM_HAIKU) && !defined(CONF_PLATFORM_EMSCRIPTEN) && !defined(CONF_PLATFORM_IOS)
+ #include <libnotify/notify.h>
+ #define NOTIFICATIONS_USE_LIBNOTIFY
+ #endif
+diff --git a/src/engine/client/serverbrowser_http.cpp b/src/engine/client/serverbrowser_http.cpp
+index 41c36a9..f3f0764 100644
+--- a/src/engine/client/serverbrowser_http.cpp
++++ b/src/engine/client/serverbrowser_http.cpp
+@@ -347,7 +347,9 @@ private:
+ 
+ 	IHttp *m_pHttp;
+ 
+-	int m_State = STATE_WANTREFRESH;
++	// H700: no descargar la lista online al arrancar (memoria);
++	// se pide al abrir la pestaña Internet (Refresh desde menús).
++	int m_State = STATE_DONE;
+ 	std::shared_ptr<IHttpRequest> m_pGetServers;
+ 	std::unique_ptr<CChooseMaster> m_pChooseMaster;
+ 
+@@ -358,7 +360,7 @@ CServerBrowserHttp::CServerBrowserHttp(IEngine *pEngine, IHttp *pHttp, const cha
+ 	m_pHttp(pHttp),
+ 	m_pChooseMaster(new CChooseMaster(pEngine, pHttp, Validate, ppUrls, NumUrls, PreviousBestIndex))
+ {
+-	Refresh();
++	// H700: sin Refresh() inicial; ver m_State.
+ }
+ 
+ CServerBrowserHttp::~CServerBrowserHttp()
+diff --git a/src/game/client/ui.cpp b/src/game/client/ui.cpp
+index 6c61251..029fbf7 100644
+--- a/src/game/client/ui.cpp
++++ b/src/game/client/ui.cpp
+@@ -184,11 +184,89 @@ void CUi::OnCursorMove(float X, float Y)
+ 	m_UpdatedMouseDelta += vec2(X, Y);
+ }
+ 
++void CUi::RegisterFocusRect(const void *pId, const CUIRect *pRect)
++{
++	if(!Enabled() || pId == nullptr || pRect == nullptr || pRect->w <= 2.0f || pRect->h <= 2.0f)
++		return;
++	const CUIRect *pScreen = Screen();
++	const vec2 Center = pRect->Center();
++	if(Center.x < 0.0f || Center.y < 0.0f || Center.x > pScreen->w || Center.y > pScreen->h)
++		return;
++	if(IsClipped() && !ClipArea()->Inside(Center))
++		return;
++	for(const SFocusRect &Existing : m_vFocusRects)
++	{
++		if(Existing.m_pId == pId && Existing.m_Rect.x == pRect->x && Existing.m_Rect.y == pRect->y &&
++			Existing.m_Rect.w == pRect->w && Existing.m_Rect.h == pRect->h)
++			return;
++	}
++	m_vFocusRects.push_back({pId, *pRect});
++}
++
++void CUi::ApplyFocusNavigation(const CUIRect *pScreen, vec2 WindowSize)
++{
++	if((m_PendingFocusDirX == 0 && m_PendingFocusDirY == 0) || m_vFocusRectsPrev.empty())
++	{
++		m_PendingFocusDirX = 0;
++		m_PendingFocusDirY = 0;
++		return;
++	}
++	const vec2 Current = m_MousePos;
++	const SFocusRect *pBest = nullptr;
++	float BestScore = 0.0f;
++	const SFocusRect *pWrap = nullptr;
++	float WrapScore = 0.0f;
++	for(const SFocusRect &Candidate : m_vFocusRectsPrev)
++	{
++		const vec2 Center = Candidate.m_Rect.Center();
++		const vec2 Delta = Center - Current;
++		const float Primary = m_PendingFocusDirX != 0 ? Delta.x * m_PendingFocusDirX : Delta.y * m_PendingFocusDirY;
++		const float Perpendicular = m_PendingFocusDirX != 0 ? absolute(Delta.y) : absolute(Delta.x);
++		if(Primary > 2.0f)
++		{
++			const float Score = Primary + Perpendicular * 3.0f;
++			if(pBest == nullptr || Score < BestScore)
++			{
++				pBest = &Candidate;
++				BestScore = Score;
++			}
++		}
++		else if(Primary < -2.0f)
++		{
++			// Wrap around: farthest item on the opposite side, best aligned.
++			const float Score = Perpendicular * 3.0f - Primary;
++			if(pWrap == nullptr || Score > WrapScore)
++			{
++				pWrap = &Candidate;
++				WrapScore = Score;
++			}
++		}
++	}
++	const SFocusRect *pTarget = pBest != nullptr ? pBest : pWrap;
++	if(pTarget != nullptr)
++	{
++		const vec2 Center = pTarget->m_Rect.Center();
++		m_UpdatedMousePos = Center * WindowSize / vec2(pScreen->w, pScreen->h);
++		m_UpdatedMousePos.x = std::clamp(m_UpdatedMousePos.x, 0.0f, WindowSize.x - 1.0f);
++		m_UpdatedMousePos.y = std::clamp(m_UpdatedMousePos.y, 0.0f, WindowSize.y - 1.0f);
++		m_UpdatedMouseDelta = vec2(0.0f, 0.0f);
++	}
++	m_PendingFocusDirX = 0;
++	m_PendingFocusDirY = 0;
++}
++
+ void CUi::Update()
+ {
+ 	const vec2 WindowSize = vec2(Graphics()->WindowWidth(), Graphics()->WindowHeight());
+ 	const CUIRect *pScreen = Screen();
+ 
++	// H700: rects registered while rendering the previous frame
++	// become the focus map for D-pad navigation in this frame.
++	m_vFocusRectsPrev = m_vFocusRects;
++	m_vFocusRects.clear();
++	if(Enabled())
++		ApplyFocusNavigation(pScreen, WindowSize);
++
+ 	unsigned UpdatedMouseButtonsNext = 0;
+ 	if(Enabled())
+ 	{
+@@ -409,6 +487,33 @@ bool CUi::OnInput(const IInput::CEvent &Event)
+ 
+ 	if(Event.m_Flags & IInput::FLAG_PRESS)
+ 	{
++		// H700: D-pad (hat) and arrow keys move the menu focus.
++		// Consumed here so the in-game +left/+right hat binds do
++		// not also fire while menus are open.
++		if(Event.m_Key == KEY_JOY_HAT0_UP || Event.m_Key == KEY_UP)
++		{
++			m_PendingFocusDirX = 0;
++			m_PendingFocusDirY = -1;
++			return true;
++		}
++		if(Event.m_Key == KEY_JOY_HAT0_DOWN || Event.m_Key == KEY_DOWN)
++		{
++			m_PendingFocusDirX = 0;
++			m_PendingFocusDirY = 1;
++			return true;
++		}
++		if(Event.m_Key == KEY_JOY_HAT0_LEFT || Event.m_Key == KEY_LEFT)
++		{
++			m_PendingFocusDirX = -1;
++			m_PendingFocusDirY = 0;
++			return true;
++		}
++		if(Event.m_Key == KEY_JOY_HAT0_RIGHT || Event.m_Key == KEY_RIGHT)
++		{
++			m_PendingFocusDirX = 1;
++			m_PendingFocusDirY = 0;
++			return true;
++		}
+ 		unsigned LastHotkeysPressed = m_HotkeysPressed;
+ 		if(Event.m_Key == KEY_RETURN || Event.m_Key == KEY_KP_ENTER)
+ 			m_HotkeysPressed |= HOTKEY_ENTER;
+@@ -526,6 +631,8 @@ void CUi::UpdateClipping()
+ 
+ int CUi::DoButtonLogic(const void *pId, int Checked, const CUIRect *pRect, const unsigned Flags)
+ {
++	if((Flags & BUTTONFLAG_LEFT) && Checked >= 0)
++		RegisterFocusRect(pId, pRect);
+ 	int ReturnValue = 0;
+ 	const bool Inside = MouseHovered(pRect);
+ 
+@@ -563,6 +670,8 @@ int CUi::DoButtonLogic(const void *pId, int Checked, const CUIRect *pRect, const
+ 
+ int CUi::DoDraggableButtonLogic(const void *pId, int Checked, const CUIRect *pRect, bool *pClicked, bool *pAbrupted)
+ {
++	if(Checked >= 0)
++		RegisterFocusRect(pId, pRect);
+ 	// logic
+ 	int ReturnValue = 0;
+ 	const bool Inside = MouseHovered(pRect);
+@@ -939,6 +1048,7 @@ CLabelResult CUi::DoLabel_AutoLineSize(const char *pText, float FontSize, int Al
+ 
+ bool CUi::DoEditBox(CLineInput *pLineInput, const CUIRect *pRect, float FontSize, int Corners, const std::vector<STextColorSplit> &vColorSplits)
+ {
++	RegisterFocusRect(pLineInput, pRect);
+ 	const bool Inside = MouseHovered(pRect);
+ 	const bool Active = m_pLastActiveItem == pLineInput;
+ 	const bool Changed = pLineInput->WasChanged();
+@@ -1237,6 +1347,7 @@ int64_t CUi::DoValueSelector(const void *pId, const CUIRect *pRect, const char *
+ 
+ SEditResult<int64_t> CUi::DoValueSelectorWithState(const void *pId, const CUIRect *pRect, const char *pLabel, int64_t Current, int64_t Min, int64_t Max, const SValueSelectorProperties &Props)
+ {
++	RegisterFocusRect(pId, pRect);
+ 	// logic
+ 	const bool Inside = MouseInside(pRect);
+ 	const int Base = Props.m_IsHex ? 16 : 10;
+diff --git a/src/game/client/ui.h b/src/game/client/ui.h
+index 6d69292..ab1fb79 100644
+--- a/src/game/client/ui.h
++++ b/src/game/client/ui.h
+@@ -445,6 +445,23 @@ private:
+ 
+ 	unsigned m_HotkeysPressed = 0;
+ 
++	// H700: D-pad focus navigation in menus. Focusable rects are
++	// collected while rendering one frame and used on the next
++	// Update() to warp the cursor to the best-aligned neighbour in
++	// the pressed direction, so the hot item (the focus) moves and
++	// B (synthetic click) accepts it while A (Escape) goes back.
++	struct SFocusRect
++	{
++		const void *m_pId;
++		CUIRect m_Rect;
++	};
++	std::vector<SFocusRect> m_vFocusRects;
++	std::vector<SFocusRect> m_vFocusRectsPrev;
++	int m_PendingFocusDirX = 0;
++	int m_PendingFocusDirY = 0;
++	void RegisterFocusRect(const void *pId, const CUIRect *pRect);
++	void ApplyFocusNavigation(const CUIRect *pScreen, vec2 WindowSize);
++
+ 	enum class EBackButtonOp
+ 	{
+ 		NONE,

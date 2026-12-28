@@ -1,0 +1,38 @@
+{
+    "attr": {
+        "arch": [
+            "aarch64"
+        ],
+        "desc": "DDNet (DDraceNetwork) v1.4 (28-12-2026). Cooperative grappling-hook platformer in Spanish, with local server included for solo play and LAN coop, plus online servers over Wi-Fi. Native aarch64 client and server, OpenGL ES 3 on Mali, firmware SDL2, native gamepad: left stick/D-pad move, D-pad moves menu focus, right stick aim and menu cursor, B jump/confirm, A back, Y/L2 hook, X/R2 fire, Select+Start exit. Code zlib, data CC-BY-SA 3.0. Confirmed working on RG40XX H/Knulli ; online match not yet tested although the server list downloads, ROCKNIX untested.",
+        "genres": [
+            "platformer",
+            "action"
+        ],
+        "image": {
+            "covers": [
+                "cover.png"
+            ],
+            "screenshot": "screenshot.png",
+            "thumbnail": null,
+            "video": null
+        },
+        "inst": "Ready to run, no additional files needed. Copy the zip to the PortMaster autoinstall folder.",
+        "porter": [
+            "Smok"
+        ],
+        "reqs": [],
+        "rtr": true,
+        "runtime": null,
+        "title": "DDNet (DDraceNetwork)",
+        "exp": false
+    },
+    "items": [
+        "DDNet.sh",
+        "ddnet",
+        "cover.png",
+        "screenshot.png"
+    ],
+    "items_opt": null,
+    "name": "ddnet-v1.4.zip",
+    "version": 4
+}

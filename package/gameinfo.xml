@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<gameList>
+  <game>
+    <path>./DDNet.sh</path>
+    <name>DDNet (DDraceNetwork)</name>
+    <desc>Plataformas cooperativo con gancho: ayuda a tus compañeros a superar mapas de precisión. En español, con servidor local incluido para jugar solo o cooperar en red local, y servidores online con Wi-Fi. Stick izquierdo moverse, stick derecho apuntar, B saltar y confirmar, A atrás, Y/L2 gancho, X/R2 disparar, Select+Start salir.</desc>
+    <releasedate>20130601T000000</releasedate>
+    <developer>Equipo DDNet</developer>
+    <publisher>Equipo DDNet</publisher>
+    <genre>Plataformas</genre>
+    <players>1-64</players>
+    <image>./ddnet/cover.png</image>
+  </game>
+</gameList>

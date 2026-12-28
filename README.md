@@ -1,8 +1,10 @@
 # 🪝 DDNet (DDraceNetwork) v1.4 para PortMaster
 
-| Portada | Captura |
+| Portada | Captura in-game |
 |---|---|
-| [![Portada](screenshots/cover.png)](screenshots/cover.png) | [![DDNet](screenshots/captura-canal.jpg)](screenshots/captura-canal.jpg) |
+| [![Portada](screenshots/cover.png)](screenshots/cover.png) | [![DDNet en partida](screenshots/gameplay.jpg)](screenshots/gameplay.jpg) |
+
+<sub>Captura in-game de DDNet, vía [IGDB](https://www.igdb.com/games/ddracenetwork/presskit).</sub>
 
 
 Plataformas cooperativo con gancho, gratuito y de código abierto, en
@@ -16,8 +18,10 @@ mover el foco en los menús. Se puede publicar. La partida online no
 se ha probado todavía, aunque la lista de servidores se descarga y
 parece que funciona; ROCKNIX sigue sin probar.**
 
-## Instalación
+## Descarga e instalación
 
+- 📦 [Release v1.4](https://github.com/Smok8/ddnet-portmaster/releases/tag/v1.4):
+  descarga `ddnet-v1.4.zip` desde ahí.
 - La completa `ddnet-v1.4.zip` va a **autoinstall**.
 - No hace falta copiar datos: el juego y sus datos libres van dentro.
 - Tu configuración y partidas se guardan en `ports/ddnet/conf/` y se

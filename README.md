@@ -20,8 +20,8 @@ parece que funciona; ROCKNIX sigue sin probar.**
 
 ## Descarga e instalación
 
-- 📦 [Release v1.4](https://github.com/Smok8/ddnet-portmaster/releases/tag/v1.4):
-  descarga `ddnet-v1.4.zip` desde ahí.
+- 📦 [Descarga directa de `ddnet-v1.4.zip`](https://github.com/Smok8/ddnet-portmaster/releases/download/v1.4/ddnet-v1.4.zip) (32376741 bytes, 32,4 MB), también en la [release v1.4](https://github.com/Smok8/ddnet-portmaster/releases/tag/v1.4).
+- MD5 `9073d085b1464c3dd14707317455a2da` · SHA-256 `60238e8b3b20ac1df997d112e80db5a8246c99e73f8c9497dc5807c75ac73310`
 - La completa `ddnet-v1.4.zip` va a **autoinstall**.
 - No hace falta copiar datos: el juego y sus datos libres van dentro.
 - Tu configuración y partidas se guardan en `ports/ddnet/conf/` y se
